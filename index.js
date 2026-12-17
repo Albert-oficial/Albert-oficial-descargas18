@@ -477,8 +477,15 @@ const TEXTO_AYUDA = `*COMANDOS · ${NOMBRE_BOT}*
 
 🎉 *Descargas*
 • /tiktok <enlace>
-• #ytaudio <nombre o enlace> — audio 🎧
-• #ytvideo <nombre o enlace> — video 🎬
+• /yt audio <nombre o enlace> — audio 🎧
+• /yt video <nombre o enlace> — video 🎬
+
+*Grupo y protección*
+• /foto @user · /ft grupo · /nom grupo · /desc grupo · /enlace grupo
+• /ban · /silenciar · /desilenciar · /advertir · /advertencias · /perdonar
+• /anti imag|vid|link on|off
+• /cerrar [30s|5m|1h] · /abrir · /auto cerrar 23:00 · /auto abrir 07:00
+• /recuperar msj @user · /encuesta P | a | b · /casar @a @b
 • /facebook <enlace> — video
 • /facebookaudio <enlace> — audio
 • /instagram <enlace> — video 📸
@@ -857,7 +864,7 @@ async function convertirMediaASticker(bufferEntrada, esVideo) {
     let audio = null;
     if (esVideo) {
       try {
-        audio = await extraerOpusDeArchivo(entrada, duracionUsada); // Ogg/Opus: el formato del sound sticker
+        audio = await extraerOpusDeArchivo(entrada, MAX_SEGUNDOS_SOUND); // Ogg/Opus: el formato del sound sticker
       } catch (err) { audio = null; }
     }
     return { webp: agregarExifWebp(webp, PACK_STICKER, AUTOR_STICKER), audio };
@@ -909,7 +916,7 @@ async function manejarComandoSticker(sock, jid, msg, jidUsuario) {
 // Baileys no conoce esos campos, por eso se parchea proto.Message.encode SOLO para el sticker marcado
 // (el resto de mensajes sale byte a byte idéntico).
 const MODO_SOUND_STICKER = 'envuelto134'; // 'envuelto134' = como lo envía WhatsApp | 'directo' = stickerMessage normal con audio en el campo 26
-const MAX_SEGUNDOS_SOUND = 10;
+const MAX_SEGUNDOS_SOUND = 70;
 const MAX_BYTES_STICKER_ENTRADA = 2 * 1024 * 1024;
 const MAPA_SOUND = new Map(); // sha256(WebP) → bytes del AudioMessage
 let parcheSoundInstalado = false;
@@ -989,19 +996,19 @@ function duracionOggOpus(buf) {
 // Convierte cualquier audio/video a Ogg/Opus mono 48 kHz (lo que usa el sound sticker). Devuelve { buffer, segundos } o null si no hay audio.
 async function extraerOpusDeArchivo(rutaEntrada, maxSegundos) {
   const salida = path.join(__dirname, `temp_sticker_opus_${Date.now()}_${Math.floor(Math.random() * 1e6)}.ogg`);
-  const base = ['-y', '-i', rutaEntrada, '-vn', '-t', String(maxSegundos), '-ac', '1', '-ar', '48000'];
-  const intentos = [[...base, '-c:a', 'libopus', '-b:a', '48k', '-application', 'audio', '-f', 'ogg', salida], [...base, '-c:a', 'opus', '-strict', '-2', '-b:a', '48k', '-f', 'ogg', salida]];
+  const intermedio = salida.replace('.ogg', '.pre.ogg');
   try {
-    let ultimoError = null;
-    for (const args of intentos) {
-      try { await ejecutarArchivo(RUTA_FFMPEG_BIN, args, { timeout: 45000 }); ultimoError = null; break; } catch (err) { ultimoError = err; if (/does not contain any stream|matches no streams/i.test(err.message)) return null; }
-    }
-    if (ultimoError || !fs.existsSync(salida)) return null;
+    // Dos pasadas (estéreo 64k → mono 32k): en una sola, WhatsApp suele decir que no puede reproducir el sonido.
+    try {
+      await ejecutarArchivo(RUTA_FFMPEG_BIN, ['-y', '-i', rutaEntrada, '-vn', '-t', String(maxSegundos), '-ac', '2', '-ar', '48000', '-c:a', 'libopus', '-b:a', '64k', intermedio], { timeout: 90000 });
+      await ejecutarArchivo(RUTA_FFMPEG_BIN, ['-y', '-i', intermedio, '-ac', '1', '-ar', '48000', '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip', '-f', 'ogg', salida], { timeout: 90000 });
+    } catch (err) { console.log('⚠️ Audio del sticker:', String(err.message).slice(0, 160)); return null; }
+    if (!fs.existsSync(salida)) return null;
     const buffer = fs.readFileSync(salida);
     if (buffer.length < 1500) return null;
     const segundos = Math.max(1, Math.round(duracionOggOpus(buffer) || maxSegundos));
     return { buffer, segundos };
-  } finally { if (fs.existsSync(salida)) { try { fs.unlinkSync(salida); } catch {} } }
+  } finally { for (const r of [salida, intermedio]) { if (fs.existsSync(r)) { try { fs.unlinkSync(r); } catch {} } } }
 }
 async function convertirBufferAOpus(bufferEntrada, maxSegundos) {
   const entrada = path.join(__dirname, `temp_sticker_in_${Date.now()}_${Math.floor(Math.random() * 1e6)}`);
@@ -1405,7 +1412,7 @@ async function githubLeerIntegrantes() {
 
 async function githubGuardarIntegrantes(dataObjeto) {
   const url = `${GITHUB_API_BASE}/repos/${GITHUB_REPO}/contents/${encodeURIComponent(GITHUB_RUTA_ARCHIVO)}`;
-  const body = { message: `Actualización de integrantes — ${new Date().toISOString()}`, content: Buffer.from(JSON.stringify(dataObjeto, null, 2)).toString('base64'), branch: GITHUB_RAMA };
+  const body = { message: `[skip render] Actualización de integrantes — ${new Date().toISOString()}`, content: Buffer.from(JSON.stringify(dataObjeto, null, 2)).toString('base64'), branch: GITHUB_RAMA };
   if (githubShaActual) body.sha = githubShaActual;
   const res = await fetch(url, { method: 'PUT', headers: { 'Authorization': `Bearer ${GITHUB_TOKEN}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`No se pudo guardar en GitHub (${res.status})`);
@@ -1434,7 +1441,7 @@ async function githubLeerPropietarios() {
 
 async function githubGuardarPropietarios(lista) {
   const url = `${GITHUB_API_BASE}/repos/${GITHUB_REPO}/contents/${encodeURIComponent(GITHUB_RUTA_PROPIETARIOS)}`;
-  const body = { message: `Propietarios actualizados — ${new Date().toISOString()}`, content: Buffer.from(JSON.stringify(lista, null, 2)).toString('base64'), branch: GITHUB_RAMA };
+  const body = { message: `[skip render] Propietarios actualizados — ${new Date().toISOString()}`, content: Buffer.from(JSON.stringify(lista, null, 2)).toString('base64'), branch: GITHUB_RAMA };
   if (githubShaPropietarios) body.sha = githubShaPropietarios;
   const res = await fetch(url, { method: 'PUT', headers: { 'Authorization': `Bearer ${GITHUB_TOKEN}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`No se pudo guardar propietarios en GitHub (${res.status})`);
@@ -1460,7 +1467,7 @@ async function githubSubirFoto(rutaArchivo, bufferImagen) {
   const url = `${GITHUB_API_BASE}/repos/${GITHUB_REPO}/contents/${encodeURIComponent(rutaArchivo)}`;
   let shaExistente = null;
   try { const resInfo = await fetch(`${url}?ref=${GITHUB_RAMA}`, { headers: { 'Authorization': `Bearer ${GITHUB_TOKEN}`, 'Accept': 'application/vnd.github+json' } }); if (resInfo.ok) { const infoData = await resInfo.json(); shaExistente = infoData.sha; } } catch (err) {}
-  const body = { message: `Foto actualizada — ${new Date().toISOString()}`, content: bufferImagen.toString('base64'), branch: GITHUB_RAMA };
+  const body = { message: `[skip render] Foto actualizada — ${new Date().toISOString()}`, content: bufferImagen.toString('base64'), branch: GITHUB_RAMA };
   if (shaExistente) body.sha = shaExistente;
   const res = await fetch(url, { method: 'PUT', headers: { 'Authorization': `Bearer ${GITHUB_TOKEN}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`No se pudo subir la foto a GitHub (${res.status})`);
@@ -1483,7 +1490,7 @@ async function githubEliminarFoto(rutaArchivo) {
     if (!resInfo.ok) return;
     const info = await resInfo.json();
     const url = `${GITHUB_API_BASE}/repos/${GITHUB_REPO}/contents/${encodeURIComponent(rutaArchivo)}`;
-    await fetch(url, { method: 'DELETE', headers: { 'Authorization': `Bearer ${GITHUB_TOKEN}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `Foto eliminada — ${new Date().toISOString()}`, sha: info.sha, branch: GITHUB_RAMA }) });
+    await fetch(url, { method: 'DELETE', headers: { 'Authorization': `Bearer ${GITHUB_TOKEN}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `[skip render] Foto eliminada — ${new Date().toISOString()}`, sha: info.sha, branch: GITHUB_RAMA }) });
   } catch (err) { console.log('⚠️ No se pudo eliminar la foto en GitHub:', err.message); }
 }
 
@@ -1975,7 +1982,7 @@ async function manejarComandosGenerales(sock, jidChat, jidUsuario, texto, mencio
   return false;
 }
 // ═══════════ YouTube por nombre o enlace, con ficha ═══════════
-const PATRON_YT = /^[\/#](youtubevideo|ytvideo|youtube|ytaudio|play)(?:\s+([\s\S]+))?$/i;
+const PATRON_YT = /^[\/#](yt\s*video|yt\s*audio|youtubevideo|youtube|play)(?:\s+([\s\S]+))?$/i;
 const MAX_SEGUNDOS_YT = 20 * 60;
 
 async function buscarYoutube(consulta) {
@@ -1995,7 +2002,7 @@ async function manejarYoutube(sock, jid, msg, texto) {
   const esVideo = /video/i.test(comando);
   const consulta = (resto || '').trim();
   const citar = { quoted: msg };
-  if (!consulta) { await sock.sendMessage(jid, { text: `🎵 Uso: #${esVideo ? 'ytvideo' : 'ytaudio'} <nombre o enlace>` }, citar); return; }
+  if (!consulta) { await sock.sendMessage(jid, { text: `🎵 Uso: /yt ${esVideo ? 'video' : 'audio'} <nombre o enlace>` }, citar); return; }
   if (!permitir(`descarga:${jid}`, 6, 60000)) { await sock.sendMessage(jid, { text: '⏳ Muchas descargas seguidas, espera un momento 🙏' }, citar); return; }
 
   const enlace = consulta.match(ENLACE_YOUTUBE)?.[0];
@@ -2026,6 +2033,204 @@ async function manejarYoutube(sock, jid, msg, texto) {
   }
 }
 
+// ═══════════ ESTILO DE RESPUESTAS A COMANDOS ═══════════
+const { AsyncLocalStorage } = require('async_hooks');
+const ESTILO = new AsyncLocalStorage();
+function darEstilo(t) {
+  if (!t || t.startsWith('「')) return t;
+  return `「✦」 *SHIRLEY AI*\n\n${t.split('\n').map(l => l.trim() ? `> ${l}` : '>').join('\n')}`;
+}
+function estilizar(c) {
+  if (typeof c?.text === 'string' && !c.edit) return { ...c, text: darEstilo(c.text) };
+  if (typeof c?.caption === 'string') return { ...c, caption: darEstilo(c.caption) };
+  return c;
+}
+
+// ═══════════ PROTECCIÓN Y UTILIDADES DE GRUPO ═══════════
+const ARCHIVO_GRUPOS = path.join(__dirname, 'grupos.json');
+function cargarGrupos() { try { return JSON.parse(fs.readFileSync(ARCHIVO_GRUPOS, 'utf-8')); } catch { return {}; } }
+let GRUPOS = cargarGrupos();
+function ajustes(jid) {
+  const g = GRUPOS[jid] || (GRUPOS[jid] = {});
+  g.silenciados ||= []; g.advertencias ||= {};
+  return g;
+}
+function guardarGrupos() {
+  try { fs.writeFileSync(ARCHIVO_GRUPOS, JSON.stringify(GRUPOS)); } catch (err) { console.log('⚠️ grupos.json:', err.message); }
+  programarRespaldo(20000);
+}
+const historialBorrados = new Map(); // grupo → cambios recientes (solo en memoria)
+
+async function puedeAdministrar(sock, jid, usuario) {
+  return (await esAdminGrupo(sock, jid, usuario)) || (await esPropietarioContexto(sock, jid, usuario));
+}
+
+// Guarda mensajes editados o borrados. Devuelve true si el evento era uno de esos.
+function registrarCambio(msg) {
+  const m = desenvolverMensaje(msg.message);
+  const p = m?.protocolMessage || m?.editedMessage?.message?.protocolMessage;
+  if (!p?.key) return false;
+  const borrado = p.type === 0;
+  const editado = p.type === 14 || !!p.editedMessage;
+  if (!borrado && !editado) return true;
+  const original = almacenMensajes.get(p.key.id);
+  if (!original) return true;
+  const describir = x => obtenerTextoMensaje({ message: x }) || (desenvolverMensaje(x)?.imageMessage ? '[imagen]' : desenvolverMensaje(x)?.videoMessage ? '[video]' : desenvolverMensaje(x)?.audioMessage ? '[audio]' : '[archivo o sticker]');
+  const lista = historialBorrados.get(msg.key.remoteJid) || [];
+  lista.push({ autor: extraerNumero(msg.key.participant || ''), borrado, antes: describir(original), despues: borrado ? '' : describir(p.editedMessage) });
+  if (lista.length > 100) lista.shift();
+  historialBorrados.set(msg.key.remoteJid, lista);
+  if (!borrado) almacenMensajes.set(p.key.id, p.editedMessage);
+  return true;
+}
+
+// Borra mensajes de silenciados y lo que bloqueen los filtros. Devuelve true si borró.
+async function protegerGrupo(sock, msg) {
+  const jid = msg.key.remoteJid; const usuario = msg.key.participant; const g = GRUPOS[jid];
+  if (!g || !usuario) return false;
+  const m = desenvolverMensaje(msg.message);
+  const silenciado = g.silenciados?.includes(extraerNumero(usuario));
+  const bloqueado = (g.antiimg && m?.imageMessage) || (g.antivid && (m?.videoMessage || m?.ptvMessage))
+    || (g.antilink && /(https?:\/\/|www\.|chat\.whatsapp\.com\/|wa\.me\/)/i.test(obtenerTextoMensaje(msg) || ''));
+  if (!silenciado && !bloqueado) return false;
+  if (await esAdminGrupo(sock, jid, usuario)) return false; // los admins nunca se filtran
+  try { await sock.sendMessage(jid, { delete: msg.key }); } catch (err) { console.log('⚠️ No pude borrar (¿el bot es admin?):', err.message); }
+  return true;
+}
+
+function objetivoDe(msg) {
+  const ctx = desenvolverMensaje(msg.message)?.extendedTextMessage?.contextInfo;
+  return ctx?.mentionedJid?.[0] || ctx?.participant || null;
+}
+
+async function ponerGrupo(sock, jid, cerrar) {
+  await sock.groupSettingUpdate(jid, cerrar ? 'announcement' : 'not_announcement');
+}
+
+const PATRON_GRUPO = /^\/(foto|ft grupo|ban|silenciar|desilenciar|anti|cerrar|abrir|auto|recuperar|advertir|advertencias|perdonar|casar|encuesta|nom grupo|desc grupo|enlace grupo)(?=\s|$)\s*([\s\S]*)$/i;
+
+async function manejarComandoGrupo(sock, msg, jid, usuario, texto) {
+  const coincide = texto.trim().match(PATRON_GRUPO);
+  if (!coincide) return false;
+  const cmd = coincide[1].toLowerCase(); const arg = coincide[2].trim();
+  const objetivo = objetivoDe(msg);
+  if (cmd === 'foto' && !objetivo) return false; // deja pasar otros usos de /foto
+  const decir = (t, mentions) => sock.sendMessage(jid, { text: t, mentions }, { quoted: msg });
+  const tag = id => `@${id.split('@')[0]}`;
+
+  const libres = ['foto', 'casar', 'encuesta', 'advertencias'];
+  if (!libres.includes(cmd) && !(await puedeAdministrar(sock, jid, usuario))) { await decir('Solo admins 🚫'); return true; }
+
+  const g = ajustes(jid);
+  try {
+    if (['ban', 'silenciar', 'advertir', 'desilenciar', 'perdonar', 'advertencias'].includes(cmd)) {
+      if (!objetivo) { await decir(`Menciona o responde a alguien: /${cmd} @usuario`); return true; }
+      if (['ban', 'silenciar', 'advertir'].includes(cmd)) {
+        const esBot = obtenerIdentificadoresBot(sock).some(i => extraerNumero(String(i)) === extraerNumero(objetivo));
+        if (esBot || await puedeAdministrar(sock, jid, objetivo)) { await decir('No puedo hacerle eso a un admin ni a mí misma 🙈'); return true; }
+      }
+    }
+    const numero = objetivo ? extraerNumero(objetivo) : null;
+    const expulsar = async () => {
+      const r = await sock.groupParticipantsUpdate(jid, [objetivo], 'remove');
+      if (r?.[0] && String(r[0].status) !== '200') throw new Error(`WhatsApp respondió ${r[0].status}`);
+    };
+
+    if (cmd === 'foto') {
+      let url = null; try { url = await sock.profilePictureUrl(objetivo, 'image'); } catch {}
+      if (url) await sock.sendMessage(jid, { image: { url }, caption: `Foto de ${tag(objetivo)}`, mentions: [objetivo] }, { quoted: msg });
+      else await decir(`${tag(objetivo)} no tiene foto o la tiene privada.`, [objetivo]);
+    } else if (cmd === 'ban') {
+      await expulsar(); await decir(`${tag(objetivo)} fue eliminado del grupo.`, [objetivo]);
+    } else if (cmd === 'silenciar') {
+      if (!g.silenciados.includes(numero)) g.silenciados.push(numero);
+      guardarGrupos(); await decir(`🔇 ${tag(objetivo)} silenciado: borraré sus mensajes.`, [objetivo]);
+    } else if (cmd === 'desilenciar') {
+      g.silenciados = g.silenciados.filter(n => n !== numero); guardarGrupos(); await decir(`🔊 ${tag(objetivo)} ya puede escribir.`, [objetivo]);
+    } else if (cmd === 'advertir') {
+      g.advertencias[numero] = (g.advertencias[numero] || 0) + 1;
+      const n = g.advertencias[numero];
+      if (n >= 3) { await expulsar(); delete g.advertencias[numero]; await decir(`${tag(objetivo)} llegó a 3 advertencias y fue eliminado.`, [objetivo]); }
+      else await decir(`⚠️ ${tag(objetivo)} advertencia ${n}/3${arg.replace(/@\S+/g, '').trim() ? `: ${arg.replace(/@\S+/g, '').trim()}` : ''}`, [objetivo]);
+      guardarGrupos();
+    } else if (cmd === 'advertencias') {
+      await decir(`${tag(objetivo)} tiene ${g.advertencias[numero] || 0}/3 advertencias.`, [objetivo]);
+    } else if (cmd === 'perdonar') {
+      delete g.advertencias[numero]; guardarGrupos(); await decir(`${tag(objetivo)} quedó sin advertencias.`, [objetivo]);
+    } else if (cmd === 'anti') {
+      const m = arg.match(/^(imag|img|vid|link)\s+(on|off)$/i);
+      if (!m) { await decir('Uso: /anti imag on|off · /anti vid on|off · /anti link on|off'); return true; }
+      const clave = { imag: 'antiimg', img: 'antiimg', vid: 'antivid', link: 'antilink' }[m[1].toLowerCase()];
+      g[clave] = m[2].toLowerCase() === 'on'; guardarGrupos();
+      await decir(`Anti ${m[1].toLowerCase()} ${g[clave] ? 'activado ✅ (los admins no se filtran)' : 'apagado ❎'}`);
+    } else if (cmd === 'cerrar') {
+      const m = arg.match(/^(\d{1,4})\s*([smh])$/i);
+      if (arg && !m) { await decir('Uso: /cerrar · /cerrar 30s · /cerrar 5m · /cerrar 1h'); return true; }
+      await ponerGrupo(sock, jid, true);
+      if (m) g.reabrirEn = Date.now() + Number(m[1]) * { s: 1000, m: 60000, h: 3600000 }[m[2].toLowerCase()]; else delete g.reabrirEn;
+      guardarGrupos(); await decir(m ? `🔒 Grupo cerrado por ${m[1]}${m[2].toLowerCase()}. Lo abro sola.` : '🔒 Grupo cerrado hasta que usen /abrir.');
+    } else if (cmd === 'abrir') {
+      await ponerGrupo(sock, jid, false); delete g.reabrirEn; guardarGrupos(); await decir('🔓 Grupo abierto.');
+    } else if (cmd === 'auto') {
+      const m = arg.match(/^(cerrar|abrir)\s+(off|([01]?\d|2[0-3]):([0-5]\d))$/i);
+      if (!m) { await decir('Uso: /auto cerrar 23:00 · /auto abrir 07:00 · /auto cerrar off'); return true; }
+      const clave = m[1].toLowerCase() === 'cerrar' ? 'autoCerrar' : 'autoAbrir';
+      if (m[3] === undefined) delete g[clave]; else g[clave] = `${m[3].padStart(2, '0')}:${m[4]}`;
+      guardarGrupos(); await decir(g[clave] ? `⏰ Cada día voy a ${m[1].toLowerCase()} el grupo a las ${g[clave]}.` : `Auto ${m[1].toLowerCase()} desactivado.`);
+    } else if (cmd === 'recuperar') {
+      const todos = historialBorrados.get(jid) || [];
+      const lista = todos.filter(x => !objetivo || x.autor === numero).slice(-5);
+      if (!lista.length) await decir('No tengo mensajes editados o borrados de esa persona (solo guardo los que vi desde que estoy encendida).');
+      else await decir(lista.map(x => x.borrado ? `🗑️ @${x.autor} borró: ${x.antes}` : `✏️ @${x.autor} cambió: ${x.antes}\n➡️ Por: ${x.despues}`).join('\n\n'), objetivo ? [objetivo] : []);
+    } else if (cmd === 'casar') {
+      const ids = desenvolverMensaje(msg.message)?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+      if (ids.length < 2) await decir('Uso: /casar @usuario @usuario');
+      else await decir(`💍 ¡Boda en el grupo!\n${tag(ids[0])} y ${tag(ids[1])} ahora están casados 💞`, ids.slice(0, 2));
+    } else if (cmd === 'encuesta') {
+      const [pregunta, ...opciones] = arg.split('|').map(x => x.trim()).filter(Boolean);
+      if (opciones.length < 2 || opciones.length > 12) await decir('Uso: /encuesta Pregunta | opción 1 | opción 2');
+      else await sock.sendMessage(jid, { poll: { name: pregunta, values: [...new Set(opciones)], selectableCount: 1 } });
+    } else if (cmd === 'ft grupo') {
+      const m = desenvolverMensaje(msg.message);
+      const imagen = m?.imageMessage || desenvolverMensaje(m?.extendedTextMessage?.contextInfo?.quotedMessage)?.imageMessage;
+      if (!imagen) { await decir('Manda una foto con /ft grupo, o responde a una foto con ese comando.'); return true; }
+      await sock.updateProfilePicture(jid, await descargarMediaLimitado(imagen, 'image', 10 * 1024 * 1024));
+      await decir('🖼️ Foto del grupo cambiada.');
+    } else if (cmd === 'nom grupo') {
+      if (!arg) await decir('Uso: /nom grupo Nuevo nombre'); else { await sock.groupUpdateSubject(jid, arg.slice(0, 100)); await decir('Nombre del grupo cambiado.'); }
+    } else if (cmd === 'desc grupo') {
+      if (!arg) await decir('Uso: /desc grupo Nueva descripción'); else { await sock.groupUpdateDescription(jid, arg); await decir('Descripción cambiada.'); }
+    } else if (cmd === 'enlace grupo') {
+      await decir(`https://chat.whatsapp.com/${await sock.groupInviteCode(jid)}`);
+    }
+  } catch (err) {
+    console.log(`⚠️ /${cmd}:`, err.message);
+    await decir(`No pude hacerlo. Revisa que yo sea admin. (${String(err.message).slice(0, 100)})`);
+  }
+  return true;
+}
+
+// Reapertura temporal y horarios diarios.
+const ZONA_HORARIA = limpiarValorEnv(process.env.ZONA_HORARIA) || 'America/Mexico_City';
+let revisandoHorarios = false;
+setInterval(async () => {
+  if (revisandoHorarios || !estado.conectado || !sockActivo) return;
+  revisandoHorarios = true;
+  try {
+    const ahora = new Date();
+    const hora = ahora.toLocaleTimeString('en-GB', { timeZone: ZONA_HORARIA, hour: '2-digit', minute: '2-digit' });
+    const marca = `${ahora.toLocaleDateString('en-CA', { timeZone: ZONA_HORARIA })} ${hora}`;
+    for (const [jid, g] of Object.entries(GRUPOS)) {
+      try {
+        if (g.reabrirEn && Date.now() >= g.reabrirEn) { await ponerGrupo(sockActivo, jid, false); delete g.reabrirEn; guardarGrupos(); await sockActivo.sendMessage(jid, { text: darEstilo('🔓 Se acabó el tiempo, grupo abierto.') }); }
+        for (const [clave, cerrar] of [['autoCerrar', true], ['autoAbrir', false]]) {
+          if (g[clave] === hora && g[`${clave}Hecho`] !== marca) { await ponerGrupo(sockActivo, jid, cerrar); g[`${clave}Hecho`] = marca; guardarGrupos(); await sockActivo.sendMessage(jid, { text: darEstilo(cerrar ? '🔒 Cierre automático.' : '🔓 Apertura automática.') }); }
+        }
+      } catch (err) { console.log('⚠️ Horario de grupo:', err.message); }
+    }
+  } finally { revisandoHorarios = false; }
+}, 1000).unref();
+
 async function procesarMensajeGrupo(sock, msg, identificadoresBot) {
   const jidGrupo = msg.key.remoteJid;
   const jidUsuario = msg.key.participant || msg.key.remoteJid;
@@ -2038,6 +2243,7 @@ async function procesarMensajeGrupo(sock, msg, identificadoresBot) {
 
   registrarMensajeGrupo(jidGrupo, jidUsuario);
 
+  if (await manejarComandoGrupo(sock, msg, jidGrupo, jidUsuario, texto)) return;
   if (/^\/comando\s+(?:shirley|anzy)$/i.test(texto)) { await sock.sendMessage(jidGrupo, { text: TEXTO_AYUDA }); return; }
   if (PATRON_COMANDO_STICKER.test(texto)) { await manejarComandoSticker(sock, jidGrupo, msg, jidUsuario); return; }
   if (PATRON_COMANDO_AUDIO.test(texto)) { await manejarComandoAudio(sock, jidGrupo, msg, jidUsuario); return; }
@@ -2166,7 +2372,7 @@ let IDENTIFICADORES_BOT_CACHE = [];
 const zlib = require('zlib');
 const RUTA_SESION = path.join(__dirname, 'sesion');
 const GITHUB_RUTA_SESION = limpiarValorEnv(process.env.GITHUB_RUTA_SESION) || 'respaldo/sesion.enc';
-const ARCHIVOS_DATOS_RESPALDO = ['memoria.json', 'perfiles.json', 'retroalimentacion.json', 'silenciados.json', 'movimientos.json'];
+const ARCHIVOS_DATOS_RESPALDO = ['memoria.json', 'perfiles.json', 'retroalimentacion.json', 'silenciados.json', 'movimientos.json', 'grupos.json'];
 const NOMBRE_ARCHIVO_SEGURO = /^[A-Za-z0-9_.@\-]+$/;
 let ultimoHashRespaldo = null; let respaldoEnCurso = false; let temporizadorRespaldo = null;
 
@@ -2234,7 +2440,7 @@ async function respaldarSesion(forzar = false) {
     }
     for (let intento = 0; intento < 2; intento++) {
       const sha = await githubShaRespaldo();
-      const res = await fetch(urlRespaldoGithub(), { method: 'PUT', signal: AbortSignal.timeout(30000), headers: { ...cabecerasGithub(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `Respaldo de sesión — ${new Date().toISOString()}`, content: cifrarRespaldo(plano, clave).toString('base64'), branch: GITHUB_RAMA, ...(sha ? { sha } : {}) }) });
+      const res = await fetch(urlRespaldoGithub(), { method: 'PUT', signal: AbortSignal.timeout(30000), headers: { ...cabecerasGithub(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: `[skip render] Respaldo de sesión — ${new Date().toISOString()}`, content: cifrarRespaldo(plano, clave).toString('base64'), branch: GITHUB_RAMA, ...(sha ? { sha } : {}) }) });
       if (res.ok) { ultimoHashRespaldo = hash; console.log('💾 Sesión de WhatsApp respaldada.'); return; }
       if (res.status !== 409 && res.status !== 422) throw new Error(`GitHub respondió ${res.status}`);
     }
@@ -2249,7 +2455,7 @@ function programarRespaldo(ms = 30000) {
 }
 
 async function restaurarSesionSiHaceFalta() {
-  if (sesionLocalValida()) return;
+  if (sesionLocalValida() && sesionRegistrada()) return;
   if (!GITHUB_TOKEN || !GITHUB_REPO) { console.log('⚠️ Sin GITHUB_TOKEN/GITHUB_REPO no hay respaldo: la sesión de WhatsApp se pierde cuando Render reinicia.'); return; }
   try {
     const crudo = await githubLeerRespaldo();
@@ -2258,6 +2464,7 @@ async function restaurarSesionSiHaceFalta() {
     fs.mkdirSync(RUTA_SESION, { recursive: true });
     for (const [nombre, b64] of Object.entries(paquete.sesion || {})) { if (NOMBRE_ARCHIVO_SEGURO.test(nombre) && nombre !== '..' && nombre !== '.') fs.writeFileSync(path.join(RUTA_SESION, nombre), Buffer.from(b64, 'base64')); }
     for (const [nombre, b64] of Object.entries(paquete.datos || {})) { const destino = path.join(__dirname, nombre); if (ARCHIVOS_DATOS_RESPALDO.includes(nombre) && !fs.existsSync(destino)) fs.writeFileSync(destino, Buffer.from(b64, 'base64')); }
+    SILENCIADOS = cargarSilenciados(); GRUPOS = cargarGrupos();
     console.log('♻️ Sesión de WhatsApp restaurada desde el respaldo: no hace falta vincular de nuevo.');
   } catch (err) { console.log('⚠️ No se pudo restaurar el respaldo (¿cambió GITHUB_TOKEN/CLAVE_SESION?):', err.message); }
 }
@@ -2269,7 +2476,7 @@ async function descartarSesion() {
   if (!GITHUB_TOKEN || !GITHUB_REPO) return;
   try {
     const sha = await githubShaRespaldo();
-    if (sha) await fetch(urlRespaldoGithub(), { method: 'DELETE', signal: AbortSignal.timeout(20000), headers: { ...cabecerasGithub(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Sesión descartada', sha, branch: GITHUB_RAMA }) });
+    if (sha) await fetch(urlRespaldoGithub(), { method: 'DELETE', signal: AbortSignal.timeout(20000), headers: { ...cabecerasGithub(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: '[skip render] Sesión descartada', sha, branch: GITHUB_RAMA }) });
   } catch (err) { console.log('⚠️ No se pudo borrar el respaldo:', err.message); }
 }
 
@@ -2295,7 +2502,7 @@ function repararCredsSiHaceFalta() {
   const copia = path.join(RUTA_SESION, 'creds.bak.json');
   try { JSON.parse(fs.readFileSync(copia, 'utf-8')); fs.copyFileSync(copia, path.join(RUTA_SESION, 'creds.json')); console.log('🩹 creds.json estaba dañado: lo reparé con la copia de seguridad.'); } catch { /* sin copia útil */ }
 }
-const SESIONES_MUERTAS = [DisconnectReason.loggedOut, DisconnectReason.badSession, DisconnectReason.forbidden, DisconnectReason.multideviceMismatch].filter(x => typeof x === 'number');
+const SESIONES_MUERTAS = [DisconnectReason.loggedOut]; // solo si se desvincula de verdad; el 500 suele ser un fallo temporal
 
 // ═══════════ CICLO DE CONEXIÓN (reconexión robusta) ═══════════
 let iniciandoBot = false; let arranquePesadoHecho = false; let temporizadorReinicio = null; let conflictosSesion = 0;
@@ -2307,15 +2514,13 @@ function programarReinicio(ms) {
 let desconectadoDesde = 0; let reiniciosVigilante = 0;
 setInterval(async () => {
   try {
+    if (estado.conectado && sockActivo?.ws?.isClosed) { estado.conectado = false; programarReinicio(500); return; } // conexión "zombi"
     if (estado.conectado) { desconectadoDesde = 0; return; }
     if (!desconectadoDesde) desconectadoDesde = Date.now();
     if (iniciandoBot || temporizadorReinicio || estado.ultimoQR) return; // ya hay un reintento programado o esperan que se escanee el QR
     const minutos = (Date.now() - desconectadoDesde) / 60000;
-    if (minutos >= 12 && (estado.intentosReconexion >= 5 || reiniciosVigilante >= 3) && conflictosSesion === 0) {
-      console.log(`🆕 ${Math.round(minutos)} min sin conexión: descarto la sesión y genero un QR nuevo para vincular.`);
-      await descartarSesion(); estado.ultimoQR = null; desconectadoDesde = Date.now(); estado.intentosReconexion = 0; reiniciosVigilante = 0; programarReinicio(500);
-    } else if (minutos >= 3) {
-      reiniciosVigilante++;
+    if (minutos >= 3) {
+      // Nunca se borra la sesión por estar sin red: solo se reintenta.
       console.log(`⏱️ ${Math.round(minutos)} min desconectada y sin reintento pendiente: reinicio la conexión.`);
       programarReinicio(500);
     }
@@ -2443,12 +2648,16 @@ async function iniciarBotInterno(gen) {
     } catch (err) { logConexion('Error procesando connection.update: ' + (err && err.message)); }
   });
 
-  sock.ev.on('messages.upsert', async m => {
+  const enviarOriginal = sock.sendMessage.bind(sock);
+  sock.sendMessage = (jid, contenido, opciones) => enviarOriginal(jid, ESTILO.getStore() ? estilizar(contenido) : contenido, opciones);
+  const alRecibir = async m => {
     if (m.type !== 'notify') return;
     const msg = m.messages[0];
     if (!msg.message) return;
     const remitente = msg.key.remoteJid;
     if (msg.key.fromMe) return;
+    if (registrarCambio(msg)) return;
+    if (remitente.endsWith('@g.us') && botActivo && await protegerGrupo(sock, msg)) { almacenMensajes.set(msg.key.id, msg.message); return; }
     almacenMensajes.set(msg.key.id, msg.message);
     if (almacenMensajes.size > 800) almacenMensajes.delete(almacenMensajes.keys().next().value);
 
@@ -2524,6 +2733,12 @@ async function iniciarBotInterno(gen) {
     estado.mensajesRecibidos++;
     try { await procesarMensajeGrupo(sock, msg, IDENTIFICADORES_BOT_CACHE); estado.mensajesEnviados++; }
     catch (err) { console.log('❌ Error procesando mensaje de grupo:', err.message); }
+  };
+  sock.ev.on('messages.upsert', m => {
+    const primero = m.messages?.[0];
+    const t = (primero?.message && obtenerTextoMensaje(primero)) || '';
+    const esComando = /^[\/#]/.test(t) && !/^\/(shirley|anzy)\b/i.test(t);
+    return esComando ? ESTILO.run(true, () => alRecibir(m)) : alRecibir(m);
   });
 }
 
@@ -2539,7 +2754,7 @@ setInterval(async () => {
 const LISTA_COMANDOS_PANEL = [
   { cat: '🧠 Inteligencia Artificial', items: [['/shirley <pregunta>', 'Pregúntale a la IA'], ['@bot <pregunta>', 'Mencionando al bot'], ['Cita un audio + menciona', 'Entiende y responde sobre el audio 🎙️'], ['/imagen <descripción>', 'Genera una imagen con IA']] },
   { cat: '🎭 Modos', items: [['/novia on · off', 'Modo cariñoso'], ['/amiga on · off', 'Modo amiga'], ['/novia @usuario', 'Solo propietario — activa modo novia dirigido a esa persona']] },
-  { cat: '🎉 Descargas', items: [['/tiktok <enlace>', 'TikTok sin marca de agua'], ['#ytaudio <nombre o enlace>', 'Audio de YouTube'], ['#ytvideo <nombre o enlace>', 'Video de YouTube'], ['/facebook <enlace>', 'Video de Facebook'], ['/facebookaudio <enlace>', 'Audio de Facebook'], ['/instagram <enlace>', 'Video de Instagram']] },
+  { cat: '🎉 Descargas', items: [['/tiktok <enlace>', 'TikTok sin marca de agua'], ['/yt audio <nombre o enlace>', 'Audio de YouTube'], ['/yt video <nombre o enlace>', 'Video de YouTube'], ['/facebook <enlace>', 'Video de Facebook'], ['/facebookaudio <enlace>', 'Audio de Facebook'], ['/instagram <enlace>', 'Video de Instagram']] },
   { cat: '🎞️ Stickers', items: [['/sticker', 'Cita un video (o envíalo con /sticker) → sticker animado con audio 🔊'], ['Sticker + audio (privado)', 'Envía un sticker y luego un audio o video → sticker con sonido'], ['/audio', 'Cita un video (o envíalo con /audio) → te mando su audio']] },
   { cat: '🎉 Utilidades', items: [['/frase', 'Frase random'], ['/perfil @user', 'Actividad en el grupo'], ['/feedback <mensaje>', 'Envía tu opinión o sugerencia']] },
   { cat: '👑 Admin (grupo)', items: [['/promover @user', 'Lo hace admin'], ['/degradar @user', 'Le quita admin'], ['/todos <msj>', 'Etiqueta a todos'], ['/cerrar · /abrir', 'Controla quién escribe'], ['/recordatorio <n>S/M/H <texto>', 'Aviso al grupo'], ['/ranking', 'Top de más activas']] },
