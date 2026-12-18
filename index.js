@@ -464,57 +464,66 @@ const PATRON_CONTIENE_SHIRLEY = /(?:^|\s)\/(?:shirley|anzy)\b/i;
 if (!CLAVE_IA_PRINCIPAL) console.log('❌ ALERTA: no se detectó CLAVE_IA_PRINCIPAL.');
 if (URL_DESCARGAS) console.log(`🔍 URL_DESCARGAS configurada: ${URL_DESCARGAS}`);
 
-const TEXTO_AYUDA = `*COMANDOS · ${NOMBRE_BOT}*
+const TEXTO_AYUDA = `*✦ ${NOMBRE_BOT} · COMANDOS ✦*
 
-🧠 *Inteligencia Artificial*
-• Mencióname, o escribe /shirley <pregunta>
-• Cita un audio, mencióname y pídeme algo sobre él 🎙️
-• /imagen <descripción> — genero una imagen con IA
+*🧠 IA*
+› /shirley <pregunta>
+› /imagen <descripción>
+› Cita un audio y mencióname
 
-🎭 *Modos de personalidad*
-• /novia on · /novia off
-• /amiga on · /amiga off
+*🎭 Modos*
+› /novia on|off
+› /amiga on|off
 
-🎉 *Descargas*
-• /tiktok <enlace>
-• /yt audio <nombre o enlace> — audio 🎧
-• /yt video <nombre o enlace> — video 🎬
+*⬇️ Descargas*
+› /yt audio <nombre o enlace>
+› /yt video <nombre o enlace>
+› /tiktok <enlace>
+› /facebook <enlace>
+› /facebookaudio <enlace>
+› /instagram <enlace>
 
-*Grupo y protección*
-• /foto @user · /ft grupo · /nom grupo · /desc grupo · /enlace grupo
-• /ban · /silenciar · /desilenciar · /advertir · /advertencias · /perdonar
-• /anti imag|vid|link on|off
-• /cerrar [30s|5m|1h] · /abrir · /auto cerrar 23:00 · /auto abrir 07:00
-• /recuperar msj @user · /encuesta P | a | b · /casar @a @b
-• /facebook <enlace> — video
-• /facebookaudio <enlace> — audio
-• /instagram <enlace> — video 📸
+*🎞️ Stickers y audio*
+› /sticker — cita un video (hasta 70 s)
+› /audio — saca el audio de un video
+› Por privado: sticker + audio = sticker con sonido
 
-🎞️ *Stickers*
-• /sticker — cita un video (o envíalo con /sticker) y lo convierto en sticker animado con su audio 🔊
-• Por privado: envíame un sticker y luego un audio/video, y te devuelvo UN sticker con sonido 🎧
-• /audio — cita un video (o envíalo con /audio) y te mando su audio
+*👑 Admins*
+› /promover @user · /degradar @user
+› /ban @user (o /kick)
+› /advertir @user · /advertencias @user · /perdonar @user
+› /silenciar @user · /desilenciar @user
+› /borrar — responde a un mensaje
+› /todos <mensaje>
+› /recuperar msj @user
 
-💬 *Opiniones*
-• /feedback <mensaje> — cuéntame qué puedo mejorar
+*🔒 Control del grupo*
+› /cerrar · /cerrar 30s|5m|1h · /abrir
+› /auto cerrar 23:00 · /auto abrir 07:00
+› /editar admins|todos
+› /efimeros 24h|7d|90d|off
+› /anti imag|vid|link on|off
+› /bienvenida on|off
 
-🎉 *Diversión y utilidades*
-• /frase
-• /perfil @usuario
+*🛠️ Grupo*
+› /ft grupo — cambia la foto
+› /nom grupo <nombre> · /desc grupo <texto>
+› /enlace grupo · /revocar enlace
+› /foto @user — su foto de perfil
+› /admins · /info grupo · /reglas
+› /recordatorio <tiempo><S|M|H> <texto>
 
-👑 *Administración de grupo*
-• /promover · /degradar @usuario
-• /todos <mensaje>
-• /cerrar · /abrir
-• /recordatorio <tiempo><S|M|H> <texto>
-• /ranking
+*🎉 Utilidades*
+› /encuesta Pregunta | op1 | op2
+› /casar @a @b · /frase · /perfil @user · /ranking
+› /feedback <mensaje>
 
-📋 *Información*
-• /info · /creador
-• /comando shirley
+*⚙️ Bot (propietario)*
+› /apagar · /prender
 
-🗂️ *Memoria personal*
-• /recordar · /olvidarme`;
+*📋 Info*
+› /info · /creador · /comando shirley
+› /recordar · /olvidarme`;
 
 const PALABRAS_CRISIS = ['quiero morir', 'no quiero vivir', 'suicidar', 'suicidio', 'matarme', 'quitarme la vida', 'hacerme daño', 'autolesion', 'cortarme'];
 function esMensajeDeCrisis(texto) { return PALABRAS_CRISIS.some(p => texto.toLowerCase().includes(p)); }
@@ -838,38 +847,54 @@ function agregarExifWebp(bufferWebp, pack, autor) {
   } catch (err) { return bufferWebp; }
 }
 
+// De mejor a peor calidad: se baja fps, tamaño interno y calidad hasta que el video COMPLETO quepa en el límite.
+const PRESETS_STICKER = [{ fps: 15, lado: 512, q: 50 }, { fps: 12, lado: 512, q: 35 }, { fps: 10, lado: 400, q: 30 }, { fps: 8, lado: 320, q: 25 }, { fps: 6, lado: 256, q: 20 }, { fps: 5, lado: 224, q: 12 }];
 async function convertirMediaASticker(bufferEntrada, esVideo) {
   const id = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
   const entrada = path.join(__dirname, `temp_sticker_in_${id}`);
   const salidaWebp = path.join(__dirname, `temp_sticker_out_${id}.webp`);
-  const salidaAudio = path.join(__dirname, `temp_sticker_audio_${id}.m4a`);
-  const filtro = (fps) => `${fps ? `fps=${fps},` : ''}scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad=512:512:-1:-1:color=black@0`;
+  const filtro = (fps, lado) => `${fps ? `fps=${fps},` : ''}scale=${lado}:${lado}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad=${lado}:${lado}:-1:-1:color=black@0${lado === 512 ? '' : ',scale=512:512:flags=bilinear'}`;
+  const codificar = async (p, dur) => {
+    await ejecutarArchivo(RUTA_FFMPEG_BIN, ['-y', '-t', String(dur), '-i', entrada, '-vf', filtro(p.fps, p.lado), '-an', '-c:v', 'libwebp', '-lossless', '0', '-compression_level', '4', '-q:v', String(p.q), '-loop', '0', '-preset', 'default', salidaWebp], { timeout: 180000 });
+    return fs.readFileSync(salidaWebp);
+  };
   try {
     fs.writeFileSync(entrada, bufferEntrada);
-    let webp = null; let duracionUsada = 0;
+    let webp = null; let duracionUsada = 0; let total = 0;
     if (esVideo) {
-      for (const it of INTENTOS_STICKER) {
-        await ejecutarArchivo(RUTA_FFMPEG_BIN, ['-y', '-t', String(it.dur), '-i', entrada, '-vf', filtro(it.fps), '-an', '-c:v', 'libwebp', '-lossless', '0', '-compression_level', '6', '-q:v', String(it.q), '-loop', '0', '-preset', 'default', salidaWebp], { timeout: 60000 });
-        const candidato = fs.readFileSync(salidaWebp);
-        if (candidato.length <= MAX_BYTES_STICKER) { webp = candidato; duracionUsada = it.dur; break; }
+      total = await duracionMedia(entrada);
+      const objetivo = Math.max(1, Math.min(total || MAX_SEGUNDOS_SOUND, MAX_SEGUNDOS_SOUND));
+      // Se mide una muestra de 3 s con cada preset para elegir el mejor que quepa, y luego se codifica completo una vez.
+      const muestra = Math.min(3, objetivo); let idx = 0;
+      if (objetivo > muestra) {
+        for (; idx < PRESETS_STICKER.length - 1; idx++) {
+          const bytes = (await codificar(PRESETS_STICKER[idx], muestra)).length;
+          if ((bytes / muestra) * objetivo * 1.08 <= MAX_BYTES_STICKER) break;
+        }
+      }
+      for (; idx < PRESETS_STICKER.length; idx++) {
+        const candidato = await codificar(PRESETS_STICKER[idx], objetivo);
+        if (candidato.length <= MAX_BYTES_STICKER) { webp = candidato; duracionUsada = objetivo; break; }
+        if (idx === PRESETS_STICKER.length - 1) {
+          // Ni con la calidad mínima cabe entero: se acorta lo justo (y el audio se acorta igual).
+          duracionUsada = Math.max(1, Math.floor(objetivo * (MAX_BYTES_STICKER / candidato.length) * 0.9));
+          webp = await codificar(PRESETS_STICKER[idx], duracionUsada);
+          if (webp.length > MAX_BYTES_STICKER) webp = null;
+        }
       }
     } else {
-      await ejecutarArchivo(RUTA_FFMPEG_BIN, ['-y', '-i', entrada, '-vf', filtro(0), '-frames:v', '1', '-c:v', 'libwebp', '-q:v', '80', salidaWebp], { timeout: 30000 });
+      await ejecutarArchivo(RUTA_FFMPEG_BIN, ['-y', '-i', entrada, '-vf', filtro(0, 512), '-frames:v', '1', '-c:v', 'libwebp', '-q:v', '80', salidaWebp], { timeout: 30000 });
       webp = fs.readFileSync(salidaWebp);
       if (webp.length > MAX_BYTES_STICKER) webp = null;
     }
     if (!webp) throw new Error('demasiado_pesado');
 
-    // El audio se corta a la MISMA duración que el sticker. Si el video no tiene audio, no hay audio.
+    // El audio dura EXACTAMENTE lo mismo que la animación del sticker.
     let audio = null;
-    if (esVideo) {
-      try {
-        audio = await extraerOpusDeArchivo(entrada, MAX_SEGUNDOS_SOUND); // Ogg/Opus: el formato del sound sticker
-      } catch (err) { audio = null; }
-    }
-    return { webp: agregarExifWebp(webp, PACK_STICKER, AUTOR_STICKER), audio };
+    if (esVideo) { try { audio = await extraerOpusDeArchivo(entrada, duracionUsada); } catch (err) { audio = null; } }
+    return { webp: agregarExifWebp(webp, PACK_STICKER, AUTOR_STICKER), audio, duracion: duracionUsada, total, recortado: esVideo && total > duracionUsada + 1 };
   } finally {
-    [entrada, salidaWebp, salidaAudio].forEach(r => { if (fs.existsSync(r)) { try { fs.unlinkSync(r); } catch {} } });
+    [entrada, salidaWebp].forEach(r => { if (fs.existsSync(r)) { try { fs.unlinkSync(r); } catch {} } });
   }
 }
 
@@ -896,10 +921,11 @@ async function manejarComandoSticker(sock, jid, msg, jidUsuario) {
 
   conversionesStickerActivas++;
   try {
-    await sock.sendMessage(jid, { text: '🎞️ Creando tu sticker...' }, { quoted: msg });
+    await sock.sendMessage(jid, { text: '🎞️ Creando tu sticker... (con videos largos puede tardar un poco)' }, { quoted: msg });
     const buffer = await descargarMediaLimitado(fuente.nodo, fuente.tipo, MAX_BYTES_MEDIA_ENTRADA);
-    const { webp, audio } = await convertirMediaASticker(buffer, fuente.tipo === 'video');
+    const { webp, audio, duracion, total, recortado } = await convertirMediaASticker(buffer, fuente.tipo === 'video');
     await enviarStickerConAudio(sock, jid, webp, audio, msg);
+    if (recortado) await sock.sendMessage(jid, { text: `✂️ El video dura ${Math.round(total)} s y no cabe entero en un sticker (límite de peso de WhatsApp): el sticker quedó de ${duracion} s, con su audio igual de largo.` }, { quoted: msg });
     if (fuente.tipo === 'video' && !audio) await sock.sendMessage(jid, { text: '🔇 Ese video no tiene audio, así que el sticker quedó sin sonido.' }, { quoted: msg });
   } catch (err) {
     console.log('❌ Error creando sticker:', String(err.message).slice(0, 200));
@@ -2107,18 +2133,20 @@ async function ponerGrupo(sock, jid, cerrar) {
   await sock.groupSettingUpdate(jid, cerrar ? 'announcement' : 'not_announcement');
 }
 
-const PATRON_GRUPO = /^\/(foto|ft grupo|ban|silenciar|desilenciar|anti|cerrar|abrir|auto|recuperar|advertir|advertencias|perdonar|casar|encuesta|nom grupo|desc grupo|enlace grupo)(?=\s|$)\s*([\s\S]*)$/i;
+const PATRON_GRUPO = /^\/(foto|ft grupo|ban|kick|borrar|admins|info grupo|reglas|bienvenida|revocar enlace|editar|efimeros|silenciar|desilenciar|anti|cerrar|abrir|auto|recuperar|advertir|advertencias|perdonar|casar|encuesta|nom grupo|desc grupo|enlace grupo)(?=\s|$)\s*([\s\S]*)$/i;
 
 async function manejarComandoGrupo(sock, msg, jid, usuario, texto) {
   const coincide = texto.trim().match(PATRON_GRUPO);
   if (!coincide) return false;
-  const cmd = coincide[1].toLowerCase(); const arg = coincide[2].trim();
+  let cmd = coincide[1].toLowerCase(); const arg = coincide[2].trim();
   const objetivo = objetivoDe(msg);
   if (cmd === 'foto' && !objetivo) return false; // deja pasar otros usos de /foto
   const decir = (t, mentions) => sock.sendMessage(jid, { text: t, mentions }, { quoted: msg });
   const tag = id => `@${id.split('@')[0]}`;
 
-  const libres = ['foto', 'casar', 'encuesta', 'advertencias'];
+  const libres = ['foto', 'casar', 'encuesta', 'advertencias', 'admins', 'info grupo', 'reglas'];
+  if (cmd === 'reglas' && arg) libres.pop();
+  if (cmd === 'kick') cmd = 'ban';
   if (!libres.includes(cmd) && !(await puedeAdministrar(sock, jid, usuario))) { await decir('Solo admins 🚫'); return true; }
 
   const g = ajustes(jid);
@@ -2200,6 +2228,34 @@ async function manejarComandoGrupo(sock, msg, jid, usuario, texto) {
       if (!arg) await decir('Uso: /nom grupo Nuevo nombre'); else { await sock.groupUpdateSubject(jid, arg.slice(0, 100)); await decir('Nombre del grupo cambiado.'); }
     } else if (cmd === 'desc grupo') {
       if (!arg) await decir('Uso: /desc grupo Nueva descripción'); else { await sock.groupUpdateDescription(jid, arg); await decir('Descripción cambiada.'); }
+    } else if (cmd === 'borrar') {
+      const ctx = desenvolverMensaje(msg.message)?.extendedTextMessage?.contextInfo;
+      if (!ctx?.stanzaId) { await decir('Responde al mensaje que quieres borrar con /borrar'); return true; }
+      await sock.sendMessage(jid, { delete: { remoteJid: jid, fromMe: false, id: ctx.stanzaId, participant: ctx.participant } });
+    } else if (cmd === 'admins') {
+      const meta = await sock.groupMetadata(jid);
+      const ids = meta.participants.filter(p => p.admin).map(p => p.id);
+      await decir(`👑 Admins del grupo (${ids.length}):\n${ids.map(i => `• ${tag(i)}`).join('\n')}`, ids);
+    } else if (cmd === 'info grupo') {
+      const meta = await sock.groupMetadata(jid);
+      const nAdmins = meta.participants.filter(p => p.admin).length;
+      await decir(`📋 ${meta.subject}\nMiembros: ${meta.participants.length} · Admins: ${nAdmins}\nEscriben: ${meta.announce ? 'solo admins 🔒' : 'todos 🔓'}\nAnti imagen: ${g.antiimg ? 'sí' : 'no'} · Anti video: ${g.antivid ? 'sí' : 'no'} · Anti link: ${g.antilink ? 'sí' : 'no'}\nBienvenidas: ${g.sinBienvenida ? 'apagadas' : 'activas'}\nSilenciados: ${g.silenciados.length}${meta.desc ? `\n\n${String(meta.desc).slice(0, 300)}` : ''}`);
+    } else if (cmd === 'reglas') {
+      if (arg) { g.reglas = arg.slice(0, 1500); guardarGrupos(); await decir('📜 Reglas guardadas. Cualquiera las ve con /reglas'); }
+      else await decir(g.reglas ? `📜 Reglas del grupo:\n${g.reglas}` : 'Este grupo aún no tiene reglas. Un admin puede ponerlas con /reglas <texto>');
+    } else if (cmd === 'bienvenida') {
+      if (!/^(on|off)$/i.test(arg)) { await decir('Uso: /bienvenida on · /bienvenida off'); return true; }
+      g.sinBienvenida = arg.toLowerCase() === 'off'; guardarGrupos();
+      await decir(g.sinBienvenida ? 'Bienvenidas y despedidas apagadas en este grupo.' : 'Bienvenidas y despedidas activadas ✅');
+    } else if (cmd === 'revocar enlace') {
+      await sock.groupRevokeInvite(jid); await decir('🔗 Enlace anterior anulado. Pide el nuevo con /enlace grupo');
+    } else if (cmd === 'editar') {
+      if (!/^(admins|todos)$/i.test(arg)) { await decir('Uso: /editar admins (solo admins cambian nombre/foto) · /editar todos'); return true; }
+      await sock.groupSettingUpdate(jid, arg.toLowerCase() === 'admins' ? 'locked' : 'unlocked'); await decir(`Editar la info del grupo: ${arg.toLowerCase() === 'admins' ? 'solo admins 🔒' : 'todos 🔓'}`);
+    } else if (cmd === 'efimeros') {
+      const dur = { '24h': 86400, '7d': 604800, '90d': 7776000, off: 0 }[arg.toLowerCase()];
+      if (dur === undefined) { await decir('Uso: /efimeros 24h · 7d · 90d · off'); return true; }
+      await sock.groupToggleEphemeral(jid, dur); await decir(dur ? `⏳ Mensajes temporales: ${arg}` : 'Mensajes temporales apagados.');
     } else if (cmd === 'enlace grupo') {
       await decir(`https://chat.whatsapp.com/${await sock.groupInviteCode(jid)}`);
     }
@@ -2348,7 +2404,7 @@ function registrarBienvenidasYDespedidas(sock) {
         await registrarAccionAdmin(sock, jidGrupo, action, author || null, [jidParticipante], nombreGrupo, [numeroParticipante]);
       }
       const esElBot = numeroParticipante === NUMERO_BOT_VINCULADO || numeroParticipante === extraerNumero(sock.user?.id || '') || jidParticipante.split('@')[0] === (sock.user?.lid || '').split(/[:@]/)[0];
-      if (BIENVENIDAS_ACTIVAS && botActivo && !esElBot && (action === 'add' || action === 'remove')) {
+      if (BIENVENIDAS_ACTIVAS && botActivo && !GRUPOS[jidGrupo]?.sinBienvenida && !esElBot && (action === 'add' || action === 'remove')) {
         await enviarSaludoGrupo(sock, jidGrupo, jidParticipante, nombreGrupo, action === 'add').catch(err => console.log('⚠️ Saludo:', err.message));
       }
       if (action === 'remove' && esNumeroTelefonicoProbable(numeroParticipante)) {
@@ -2657,6 +2713,19 @@ async function iniciarBotInterno(gen) {
     const remitente = msg.key.remoteJid;
     if (msg.key.fromMe) return;
     if (registrarCambio(msg)) return;
+    {
+      const t = obtenerTextoMensaje(msg) || '';
+      const mm = t.trim().match(/^\/(apagar|prender)(?:\s+bot)?$/i);
+      const quien = msg.key.participant || remitente;
+      if (mm) {
+        const respuesta = x => ESTILO.run(true, () => sock.sendMessage(remitente, { text: x }, { quoted: msg }));
+        if (!(await esPropietarioContexto(sock, remitente, quien))) { await respuesta('Solo el propietario puede apagarme o prenderme 🚫'); return; }
+        botActivo = mm[1].toLowerCase() === 'prender';
+        await respuesta(botActivo ? '🟢 Bot encendido. Vuelvo a atender los grupos.' : '🔴 Bot apagado en los grupos. Escribe /prender para encenderme.');
+        return;
+      }
+      if (!botActivo && !remitente.endsWith('@g.us') && !esPropietarioEfectivo(remitente)) return;
+    }
     if (remitente.endsWith('@g.us') && botActivo && await protegerGrupo(sock, msg)) { almacenMensajes.set(msg.key.id, msg.message); return; }
     almacenMensajes.set(msg.key.id, msg.message);
     if (almacenMensajes.size > 800) almacenMensajes.delete(almacenMensajes.keys().next().value);
@@ -2769,6 +2838,8 @@ const LISTA_COMANDOS_PANEL = [
     ['/novia @usuario', 'Activa modo novia dirigido a esa persona, sin encender el modo global'],
     ['Aviso de salida', 'Si un integrante sale del grupo, el aviso+ficha+foto se manda AL MISMO GRUPO; solo tú confirmas la eliminación']
   ] },
+  { cat: '🔒 Control del grupo', items: [['/ban @user · /kick', 'Expulsa del grupo'], ['/silenciar · /desilenciar @user', 'Borra sus mensajes'], ['/advertir · /advertencias · /perdonar', '3 advertencias = expulsión'], ['/borrar', 'Responde a un mensaje para borrarlo'], ['/cerrar [30s|5m|1h] · /abrir', 'Cierra el grupo, solo o por tiempo'], ['/auto cerrar|abrir 00:00', 'Horario diario'], ['/anti imag|vid|link on|off', 'Filtros para miembros'], ['/bienvenida on|off', 'Saludos del grupo'], ['/editar admins|todos', 'Quién cambia nombre y foto'], ['/efimeros 24h|7d|90d|off', 'Mensajes temporales'], ['/ft grupo · /nom grupo · /desc grupo', 'Foto, nombre y descripción'], ['/enlace grupo · /revocar enlace', 'Enlace de invitación'], ['/admins · /info grupo · /reglas', 'Información'], ['/recuperar msj @user', 'Mensajes borrados o editados'], ['/foto @user · /encuesta · /casar', 'Utilidades']] },
+  { cat: '⚙️ Bot (propietario)', items: [['/apagar · /prender', 'Apaga o enciende al bot en los grupos']] },
   { cat: '📋 Info', items: [['/info', 'Info del bot'], ['/creador', 'Quién lo hizo'], ['/comando shirley', 'Lista pública']] },
   { cat: '🗂️ Memoria', items: [['/recordar', 'Qué recuerda de ti'], ['/olvidarme', 'Borra su memoria']] }
 ];
@@ -2815,10 +2886,10 @@ const FUENTES_PANEL = '<link rel="preconnect" href="https://fonts.googleapis.com
 // Estilo limpio y moderno: fondo plano con un solo degradado fijo, tarjetas con borde fino y casi sin sombras.
 // Sin animaciones, filtros, texturas ni fondos fijos (así no se traba en el celular).
 const CSS_METAL = `
-  :root { --bg: #0b0d12; --card: #12151c; --card2: #181c26; --borde: rgba(255,255,255,.07); --texto: #e8eaf0; --tenue: #8b93a7; --ac1: #7c6bff; --ac2: #f472b6; --ok: #34d399; }
+  :root { --bg: #15171b; --card: #1d2025; --card2: #24272d; --borde: rgba(255,255,255,.06); --texto: #e4e6ea; --tenue: #949aa6; --ac1: #4f8fe8; --ac2: #3aa6c9; --ok: #5ccf9a; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html { background: var(--bg); }
-  body { min-height: 100vh; color: var(--texto); font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 15px; line-height: 1.5; background: radial-gradient(900px 380px at 50% -140px, rgba(124,107,255,.22), transparent 70%), var(--bg); }
+  body { min-height: 100vh; color: var(--texto); font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 15px; line-height: 1.5; background: var(--bg); }
   .placa { background: var(--card); border: 1px solid var(--borde); border-radius: 22px; padding: 22px; }
   .titulo-cromo { font-family: 'Manrope', 'Inter', sans-serif; font-weight: 800; letter-spacing: -.5px; color: #f3f4f8; }
   .grabado { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--tenue); }
@@ -2846,20 +2917,41 @@ const CSS_INICIO = `
   .cat-titulo { margin: 20px 0 8px; font-size: 13px; font-weight: 700; color: #c9cedb; }
   .cmd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
   .cmd-card { padding: 10px 14px; border-radius: 14px; background: var(--card2); border: 1px solid var(--borde); }
-  .cmd-nombre { font-size: 12.5px; font-weight: 600; color: #a99dff; }
+  .cmd-nombre { font-size: 12.5px; font-weight: 600; color: #7fb0f5; }
   .cmd-desc { font-size: 13px; color: var(--tenue); margin-top: 2px; }
   .pie { text-align: center; color: #5d6578; font-size: 12px; }
 `;
 
+const CARPETA_IMG = path.join(__dirname, 'panel-img');
+const CSS_TABS = `
+  .tabs > input { display: none; }
+  .barra { display: flex; gap: 8px; justify-content: center; }
+  .barra label { cursor: pointer; padding: 10px 20px; border-radius: 14px; font-size: 14px; font-weight: 600; color: var(--tenue); background: var(--card); border: 1px solid var(--borde); }
+  .panel { display: none; gap: 14px; }
+  #t1:checked ~ .p1, #t2:checked ~ .p2 { display: grid; animation: entra .35s ease-out; }
+  #t1:checked ~ .barra label[for=t1], #t2:checked ~ .barra label[for=t2] { color: #fff; background: var(--ac1); }
+  .mascota { display: block; margin: 0 auto 6px; width: 120px; height: 120px; object-fit: contain; animation: flota 3.2s ease-in-out infinite; will-change: transform; }
+  .esquina { position: fixed; right: 8px; bottom: 8px; width: 84px; height: 84px; object-fit: contain; opacity: .95; pointer-events: none; }
+  @keyframes flota { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+  @keyframes entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+`;
+function imagenPanel(nombre, clase, alto) {
+  const archivo = ['.gif', '.webp', '.png'].map(e => nombre + e).find(n => fs.existsSync(path.join(CARPETA_IMG, n)));
+  return archivo ? `<img class="${clase}" src="/img/${archivo}" alt="" width="${alto}" height="${alto}" loading="lazy" decoding="async">` : '';
+}
+
 function paginaInicio() {
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8"><title>${escHtml(NOMBRE_BOT)}</title>
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b0d12">${FUENTES_PANEL}
-<style>${CSS_METAL}${CSS_INICIO}</style></head>
-<body><div class="pagina">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#15171b">${FUENTES_PANEL}
+<style>${CSS_METAL}${CSS_INICIO}${CSS_TABS}</style></head>
+<body><div class="pagina tabs">
+  <input type="radio" name="t" id="t1" checked><input type="radio" name="t" id="t2">
+  <div class="barra"><label for="t1">Inicio</label><label for="t2">Comandos</label></div>
 
+  <div class="panel p1">
   <div class="placa portada">
-    <img class="hero" src="/logo.svg" alt="${escHtml(NOMBRE_BOT)}">
+    ${imagenPanel('stitch', 'mascota', 120) || '<img class="hero" src="/logo.svg" alt="">'}
     <h1 class="titulo-cromo">${escHtml(NOMBRE_BOT)}</h1>
     <p>Asistente de WhatsApp</p>
     <div class="estado-chip"><span class="led" id="led"></span><span id="estadoTxt">CARGANDO…</span></div>
@@ -2876,12 +2968,17 @@ function paginaInicio() {
     </div>
   </div>
 
+  </div>
+
+  <div class="panel p2">
   <div class="placa">
     <div class="grabado">Comandos disponibles</div>
     ${generarHtmlComandos()}
   </div>
+  </div>
 
   <div class="pie">${escHtml(NOMBRE_BOT)} · v${escHtml(VERSION_BOT)}</div>
+  ${imagenPanel('stitch2', 'esquina', 84)}
 </div>
 <script>
   var base = 0, tomadoEn = Date.now(), previo = '';
@@ -2990,6 +3087,12 @@ app.post('/qr-reiniciar', async (req, res) => {
   generacionBot++; iniciandoBot = false; estado.ultimoQR = null; estado.intentosReconexion = 0;
   await descartarSesion(); programarReinicio(300);
   res.json({ ok: true });
+});
+app.get('/img/:nombre', (req, res) => {
+  if (!/^[a-z0-9_-]+\.(gif|webp|png)$/i.test(req.params.nombre)) return res.sendStatus(404);
+  const ruta = path.join(CARPETA_IMG, req.params.nombre);
+  if (!fs.existsSync(ruta)) return res.sendStatus(404);
+  res.setHeader('Cache-Control', 'public, max-age=86400'); res.sendFile(ruta);
 });
 app.get('/qr', (req, res) => res.send(paginaQR()));
 app.get('/', (req, res) => res.send(paginaInicio()));
